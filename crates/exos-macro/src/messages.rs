@@ -215,14 +215,30 @@ impl Parse for Arm {
                 content.parse::<Token![..]>()?;
                 None
             } else {
-                Some(
-                    Punctuated::<Pat, Token![,]>::parse_terminated_with(
-                        &content,
-                        Pat::parse_multi,
-                    )?
-                    .into_iter()
-                    .collect(),
-                )
+                let patterns: Vec<Pat> = Punctuated::<Pat, Token![,]>::parse_terminated_with(
+                    &content,
+                    Pat::parse_multi,
+                )?
+                .into_iter()
+                .collect();
+
+                // Beside other patterns, `..` reads as Rust's rest pattern,
+                // which we would take for a branch on its parameter and then
+                // ask that parameter to be enumerable. Whoever writes
+                // `{ One, .. }` means `{ One, _ }`, so we say that instead.
+                if let Some(rest) = patterns
+                    .iter()
+                    .find(|pattern| matches!(pattern, Pat::Rest(_)))
+                {
+                    return Err(syn::Error::new_spanned(
+                        rest,
+                        "`..` stands alone, as `De { .. }`, for an arm covering every value; \
+                         beside other patterns, write `_` for each parameter the arm does not \
+                         branch on",
+                    ));
+                }
+
+                Some(patterns)
             }
         } else {
             None
@@ -1464,6 +1480,21 @@ mod tests {
             expand_ok(r#"assigned(to: Assignee, count: Plural) { En { One } = "{count}", }"#);
 
         assert!(expanded.contains("compile_error"));
+    }
+
+    /// `..` beside another pattern would branch on the parameter it stands
+    /// for, so it is refused with the `_` that was meant.
+    #[test]
+    fn a_rest_beside_other_patterns_is_refused() {
+        let expanded = expand_ok(
+            r#"needed(count: Plural, tenants: &str) {
+                En { One, .. } = "{tenants} needs",
+                En { .. } = "{tenants} need {count}",
+            }"#,
+        );
+
+        assert!(expanded.contains("compile_error"), "{expanded}");
+        assert!(expanded.contains("write `_`"), "{expanded}");
     }
 
     /// A value a call site is asked for and no language can reach is a
