@@ -134,3 +134,34 @@ one, since closing removed the old.
 A patch that lands on an open modal leaves it open. The server never renders
 `open`, so the runtime keeps that attribute for the binding rather than taking
 the incoming markup's word for it.
+
+## A popover beside the page
+
+A popover is for what stays open while the reader goes on using the page under
+it, an assistant's panel beside the list it narrows. The browser opens and
+closes it through `popovertarget`, and a navigation's morph keeps it as it was.
+`popover(&signal)` lets the server open it too:
+
+```rust
+#[exos::model]
+#[derive(Debug, Default, Deserialize, Serialize)]
+struct Panel {
+    open: bool,
+}
+
+fn panel(answered: bool) -> Markup {
+    let signals = Panel { open: answered }.to_signals();
+
+    view! {
+        <aside id="assistant" popover="manual" {popover(&signals.open)} {&signals}>
+            // ...
+        </aside>
+    }
+}
+```
+
+A page declaring `open` true opens the panel as it arrives. False never closes
+it: every page declares the signal, and a panel the reader opened would close
+on each link they follow. Opening or closing it any way the browser offers, its
+button, Escape or a click beside it, writes back, so the next `true` opens it
+again.

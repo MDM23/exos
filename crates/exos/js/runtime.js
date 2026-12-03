@@ -998,6 +998,15 @@
             else if (!open && el.open) el.close();
         },
 
+        // data-popover="asked" shows a popover when the signal turns true,
+        // and false leaves it as it is: a page arriving declares the signal
+        // again, and a panel the reader opened beside the page would close
+        // on every link they follow. `togglePopover(true)` rather than
+        // `showPopover()`, which throws on one already open.
+        "data-popover": (el, name) => () => {
+            if (read(resolve(el, name))) el.togglePopover(true);
+        },
+
         // data-prop="{value: $.query}", for what are properties rather than
         // attributes: value, checked, indeterminate.
         "data-prop": (el, source) => () => {
@@ -1358,6 +1367,20 @@
             const name = el.getAttribute("data-modal");
             if (name) write(resolve(el, name), false);
             else el.remove();
+        },
+        true,
+    );
+
+    // A bound popover opened or closed any way the browser offers, its
+    // button, Escape or a click beside it, ends in `toggle`, which does not
+    // bubble either. The signal follows, so the next `true` opens it again.
+    document.addEventListener(
+        "toggle",
+        (ev) => {
+            const el = ev.target;
+            if (!el.hasAttribute?.("data-popover")) return;
+
+            write(resolve(el, el.getAttribute("data-popover")), ev.newState === "open");
         },
         true,
     );

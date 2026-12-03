@@ -164,6 +164,44 @@ test("a patch landing on a details the reader opened leaves it open", async () =
     assert.equal(details.textContent, "Movenew club");
 });
 
+const panel = (asked) =>
+    `<aside id="panel" popover="manual" data-popover="asked" ` +
+    `data-signals-root='{"asked":${asked}}'></aside>`;
+
+test("a popover opens when its signal turns true, and closing it says so", async () => {
+    const window = boot(`<main></main>${panel(false)}`);
+    const aside = window.document.getElementById("panel");
+    assert.ok(!aside.showing);
+
+    window.exos.signals.asked = true;
+    await settled();
+    assert.ok(aside.showing);
+
+    aside.hidePopover();
+    await settled();
+    assert.equal(window.exos.signals.asked, false, "the close reached the signal");
+});
+
+// What the binding is for: a page answering a question opens the panel, and
+// one declaring it closed leaves a panel the reader opened as it is.
+test("a navigation opens a popover its page declares open, and closes none", async () => {
+    const page = (asked) =>
+        `<!DOCTYPE html><html><head><title>next</title></head><body>` +
+        `<main></main>${panel(asked)}</body></html>`;
+    const window = boot(`<main></main>${panel(false)}`);
+    const aside = window.document.getElementById("panel");
+
+    window.fetch = async () => ({ text: async () => page(true), url: "http://localhost/asked" });
+    await window.exos.navigate("http://localhost/asked", true);
+    await settled();
+    assert.ok(aside.showing, "the answering page opened it");
+
+    window.fetch = async () => ({ text: async () => page(false), url: "http://localhost/next" });
+    await window.exos.navigate("http://localhost/next", true);
+    await settled();
+    assert.ok(aside.showing, "the next page left it open");
+});
+
 test("a modal a handler sends opens as it arrives and goes once closed", async () => {
     const window = boot(`<main></main>`);
     const sent = `<dialog id="confirm" data-modal=""><p>Sure?</p></dialog>`;

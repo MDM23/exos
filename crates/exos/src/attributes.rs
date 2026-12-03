@@ -24,8 +24,8 @@ pub use crate::attributes::{
         on_keydown, on_pointerenter, on_submit,
     },
     helper::{
-        Attr, Bind, BindKind, Class, Link, Reactive, attr, bind, class, modal, modal_now, preserve,
-        prop, show, text,
+        Attr, Bind, BindKind, Class, Link, Reactive, attr, bind, class, modal, modal_now, popover,
+        preserve, prop, show, text,
     },
 };
 

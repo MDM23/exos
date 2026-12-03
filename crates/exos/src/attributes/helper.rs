@@ -381,6 +381,18 @@ pub fn modal_now() -> Attr {
     Attr::new("data-modal", String::new())
 }
 
+/// Shows a popover when `open` turns true.
+///
+/// False leaves it as it is, so a page declaring the signal again on arrival
+/// does not close a panel the reader opened beside it. Opening or closing it
+/// any way the browser offers writes back whether it is open, and the next
+/// `true` opens it again. For example, a page answering a question the
+/// assistant has something to ask back about declares `true`, and the panel
+/// opens over it.
+pub fn popover(open: &Signal<bool>) -> Attr {
+    Attr::new("data-popover", open.name())
+}
+
 /// One class toggle. Repeat the block for more.
 pub fn class(name: &'static str, condition: impl crate::IntoJs<bool>) -> Class {
     Class(name, condition.into_js())

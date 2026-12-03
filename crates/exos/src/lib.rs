@@ -57,7 +57,7 @@ pub use crate::{
     app::{App, app},
     attributes::{
         attr, bind, class, modal, modal_now, on, on_change, on_click, on_dblclick, on_focusout,
-        on_input, on_keydown, on_pointerenter, on_submit, preserve, prop, show, text,
+        on_input, on_keydown, on_pointerenter, on_submit, popover, preserve, prop, show, text,
     },
     context::{data, provide, try_data},
     discover::{AssetSetEntry, RouteEntry},

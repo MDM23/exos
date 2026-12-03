@@ -80,6 +80,23 @@ function booted(body, base, plugins, query = "") {
         this.dispatchEvent(new window.Event("close"));
     };
 
+    // A popover the same way: whether it shows, and the `toggle` event saying
+    // so. Kept on a property, since a popover has no attribute for it.
+    const toggled = (el, open) => {
+        if (el.showing === open) return;
+        el.showing = open;
+
+        const event = new window.Event("toggle");
+        event.newState = open ? "open" : "closed";
+        el.dispatchEvent(event);
+    };
+    window.HTMLElement.prototype.togglePopover = function (force) {
+        toggled(this, force ?? !this.showing);
+    };
+    window.HTMLElement.prototype.hidePopover = function () {
+        toggled(this, false);
+    };
+
     // Node's rather than jsdom's, so that the bytes the transport below encodes
     // and the runtime decodes come from one realm.
     window.TextDecoder = TextDecoder;
