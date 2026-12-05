@@ -1452,7 +1452,15 @@
         const key = model ? `${model} ${url}` : arming;
         const turn = key ? (issued.get(key) ?? 0) + 1 : 0;
         if (key) issued.set(key, turn);
-        const current = () => !key || landed.get(key) === turn;
+
+        // An answer lands only on the page it was asked on. For example, a
+        // question to an assistant taking half a minute: the reader who
+        // followed a link meanwhile is not pulled back by its navigation or
+        // patched with what belonged to the page they left. Its own
+        // navigation moves the page with it; see `consume`.
+        const asked = { navigation };
+        const current = () =>
+            (!key || landed.get(key) === turn) && asked.navigation === navigation;
 
         const init = { method, headers: { "X-Exos": "true" } };
         let target = url;
@@ -1518,7 +1526,7 @@
             // on a failure is a document about the failure, and morphing one
             // into the page would be a 500 eating the screen.
             if (type.includes("text/event-stream")) {
-                await consume(response, current);
+                await consume(response, current, asked);
                 return response;
             }
 
@@ -1701,9 +1709,10 @@
     // A slow handler streams its steps, so a newer answer under the request's
     // key can arrive while this one is still going. From then on `current`
     // says no, and the rest of this one is let go rather than applied over
-    // the newer one.
+    // the newer one. So it is once the reader left the page it was `asked`
+    // on, except for where its own steps took them.
 
-    async function consume(response, current = () => true) {
+    async function consume(response, current = () => true, asked = null) {
         const reader = response.body.getReader();
         const decoder = new TextDecoder();
         let buffer = "";
@@ -1718,6 +1727,7 @@
             while (boundary !== -1) {
                 if (!current()) return reader.cancel?.();
                 await dispatch(buffer.slice(0, boundary));
+                if (asked) asked.navigation = navigation;
                 buffer = buffer.slice(boundary + 2);
                 boundary = buffer.indexOf("\n\n");
             }

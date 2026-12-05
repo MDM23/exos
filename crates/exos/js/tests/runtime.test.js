@@ -2046,6 +2046,34 @@ test("a late answer that failed is still announced", async () => {
     assert.equal(window.document.getElementById("slot").textContent, "picked");
 });
 
+// The bug this is here for: a question to an assistant was answered after the
+// reader had followed a link, and its navigation pulled them back to the list
+// they had left.
+test("an answer arriving after the reader left the page is dropped", async () => {
+    const window = boot(`<p id="slot">before</p><a href="/next">away</a>`);
+    const answers = holdAnswers(window);
+    const held = window.fetch;
+    window.fetch = (url, options) =>
+        options?.method
+            ? held(url, options)
+            : Promise.resolve({
+                  headers: { get: () => "text/html" },
+                  text: async () => `<p id="slot">next</p>`,
+                  url,
+              });
+
+    await posted(window);
+    window.document.querySelector("a").click();
+    await settled();
+    await settled();
+
+    answers[0]("slot", "answered");
+    await settled();
+    await settled();
+
+    assert.equal(window.document.getElementById("slot").textContent, "next");
+});
+
 /** A body handed over whole, for a test whose subject is not the chunking. */
 function oneChunk(window, text) {
     let sent = false;
