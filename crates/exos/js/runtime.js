@@ -245,7 +245,7 @@
             fn = new Function(
                 "$", "el", "ev",
                 "get", "post", "put", "patch", "del",
-                "attr", "append", "focus", "debounce", "refine",
+                "attr", "append", "focus", "debounce", "refine", "revise",
                 "rows", "addRow", "dropRow", "trashRow", "restoreRow", "rowError", "dirty", "msg",
                 "date", "time", "ago",
                 statement ? source : `return (${source})`,
@@ -531,6 +531,7 @@
             focusLater,
             (key, delay, body) => debounceCall(el, key, delay, body),
             () => refine(el),
+            (form) => revise(form, el),
             (from, key, fields) => collectRows(from, key, fields),
             addRow,
             dropRow,

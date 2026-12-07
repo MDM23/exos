@@ -146,6 +146,7 @@ the handle is the only way to reach it; see [signals](signals).
 | `Bound<T>` | What a model field's handle holds: a signal that knows its rules, and derefs to `Signal<T>` |
 | `Bound::error()` | What is wrong with this field, as an expression |
 | `Bound::invalid()` | Whether anything is |
+| `Bound::set(value)`, `Bound<bool>::toggle()` | Writes it, and asks for its form again where the field revises one |
 
 A signal from `signal` belongs to the element that declares it, so a hundred
 rows repeating one name hold a hundred values. A `#[model]` field belongs to

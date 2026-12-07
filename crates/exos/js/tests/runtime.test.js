@@ -940,6 +940,23 @@ test("a choice others depend on renders the form again at once", async () => {
     assert.equal(window.exos.signals.sport, "football");
 });
 
+// A value picked in a dialog rather than a control is written by a handler,
+// which asks for the form again itself, as `Bound::set` records it.
+test("a handler setting a field others depend on renders the form again", async () => {
+    const window = boot(revisable() + `<button id="pick" data-on-click='$.tenant = "c"; revise("f1")'></button>`);
+    window.transport.responses.body = revision("picked", {});
+
+    window.document.getElementById("pick").click();
+    await after(5);
+    await settled();
+
+    assert.deepEqual(
+        window.transport.requests.map(({ url, body }) => ({ url, body })),
+        [{ url: "/_exos/revise/f1", body: { tenant: "c", sport: "" } }],
+    );
+    assert.equal(window.document.getElementById("said").textContent, "picked");
+});
+
 // The answer is about what was sent. A field the reader has edited since is
 // newer than that, so it keeps what they typed.
 test("a field edited while a revision was out keeps its value", async () => {

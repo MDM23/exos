@@ -52,9 +52,10 @@ use crate::{
 /// ```
 ///
 /// A control bound to a `#[revises]` field posts the form when it changes, and
-/// the answer is this same render: the markup is morphed in and the fields
-/// `render` changed are written back, except one the reader edited while the
-/// request was out.
+/// so does a handler setting one, such as a pick in a dialog; see
+/// [`Bound::set`](crate::signal::Bound::set). The answer is this same render:
+/// the markup is morphed in and the fields `render` changed are written back,
+/// except one the reader edited while the request was out.
 pub trait Form: Validate + DeserializeOwned + Serialize + Send + Sized + 'static {
     /// What a render fails with, answered the way a handler's failure is.
     ///

@@ -365,6 +365,25 @@ impl<T> Bound<T> {
         self.revise
     }
 
+    /// Writes it, and where the field revises a form, asks for that form
+    /// again, as a control bound to it does on a change. A value picked in a
+    /// dialog rather than a `select`, for example, narrows what depends on
+    /// it all the same.
+    ///
+    /// # Panics
+    ///
+    /// If called outside a handler; see [`emit`].
+    pub fn set(&self, value: impl IntoJs<T>) {
+        self.signal.set(value);
+        self.revised();
+    }
+
+    fn revised(&self) {
+        if !self.revise.is_empty() {
+            emit(format!("revise({})", crate::js::quote_js(self.revise)));
+        }
+    }
+
     /// The rows field this is one row's copy of, where it is one.
     pub const fn group(&self) -> Option<&'static str> {
         self.group
@@ -408,6 +427,18 @@ impl<T> Bound<T> {
     /// Whether anything is.
     pub fn invalid(&self) -> Js<bool> {
         !self.error().is_empty()
+    }
+}
+
+impl Bound<bool> {
+    /// Flips it, and asks for its form again as [`Bound::set`] does.
+    ///
+    /// # Panics
+    ///
+    /// If called outside a handler; see [`emit`].
+    pub fn toggle(&self) {
+        self.signal.toggle();
+        self.revised();
     }
 }
 
@@ -553,6 +584,24 @@ mod tests {
         let second = signal(false);
 
         assert_ne!(first.name(), second.name());
+    }
+
+    #[test]
+    fn setting_a_field_that_revises_asks_for_its_form_again() {
+        let club = Bound::new(Signal::new("club", String::new()), "errors", None);
+        let league = club.clone().revising("game-form");
+
+        assert_eq!(record(|| club.set("a")), r#"$.club = "a""#);
+        assert_eq!(
+            record(|| league.set("a")),
+            r#"$.club = "a"; revise("game-form")"#
+        );
+
+        let away = Bound::new(Signal::new("away", false), "errors", None).revising("game-form");
+        assert_eq!(
+            record(|| away.toggle()),
+            r#"$.away = !$.away; revise("game-form")"#
+        );
     }
 
     #[test]
