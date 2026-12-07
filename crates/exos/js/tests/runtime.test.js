@@ -624,6 +624,32 @@ test("a navigation places the caret the arriving page asks for", async () => {
     assert.equal(window.document.activeElement, window.document.getElementById("field"));
 });
 
+test("a navigation passes over the caret of a closed dialog or a popover", async () => {
+    const window = boot(`<a href="/next">next</a>`);
+    window.document.querySelector("a").focus();
+
+    // A search in the bar's dialog and a panel's field come before the
+    // page's own field, and only theirs is asked for on the next visit.
+    const page = (own) =>
+        `<!DOCTYPE html><html><head><title>next</title></head><body>` +
+        `<dialog><input id="search" autofocus></dialog>` +
+        `<div popover><textarea id="panel" autofocus></textarea></div>` +
+        (own ? `<input id="field" autofocus>` : ``) +
+        `</body></html>`;
+
+    window.fetch = async () => ({ text: async () => page(true), url: "http://localhost/next" });
+    await window.exos.navigate("http://localhost/next", true);
+    await settled();
+
+    assert.equal(window.document.activeElement, window.document.getElementById("field"));
+
+    window.fetch = async () => ({ text: async () => page(false), url: "http://localhost/next" });
+    await window.exos.navigate("http://localhost/next", true);
+    await settled();
+
+    assert.equal(window.document.activeElement, window.document.body);
+});
+
 test("a navigation without a caret starts the focus over and says the title", async () => {
     const window = boot(`<a href="/next">next</a>`);
     const link = window.document.querySelector("a");

@@ -2330,12 +2330,20 @@
     // menu rather than at the top of the new page. The body takes the focus
     // for a moment only, so it never becomes a stop of its own.
     //
+    // A field inside a closed dialog or a popover is not the page's caret but
+    // the one that dialog or popover takes when it opens, the way a load
+    // passes it over too. Focusing it would do nothing, and leave the focus
+    // wherever the click before the navigation left it.
+    //
     // A load also has a screen reader read the new title, which a morph never
     // does, so we say it.
     function arrived() {
         tell(document.title);
         queueMicrotask(() => {
-            const field = matchMedia("(pointer: coarse)").matches ? null : document.querySelector("[autofocus]");
+            const field = matchMedia("(pointer: coarse)").matches
+                ? null
+                : [...document.querySelectorAll("[autofocus]")]
+                    .find((candidate) => !candidate.closest("dialog:not([open]), [popover]"));
             if (field) return field.focus();
 
             document.body.tabIndex = -1;
