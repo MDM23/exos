@@ -247,7 +247,7 @@
                 "get", "post", "put", "patch", "del",
                 "attr", "append", "focus", "debounce", "refine", "revise",
                 "rows", "addRow", "dropRow", "trashRow", "restoreRow", "rowError", "dirty", "msg",
-                "date", "time", "ago",
+                "date", "time", "ago", "since", "clock",
                 statement ? source : `return (${source})`,
             );
         } catch (error) {
@@ -543,6 +543,8 @@
             date,
             time,
             ago,
+            since,
+            clock,
         );
     }
 
@@ -681,14 +683,31 @@
         return at === null ? "" : format("timeStyle", style, zone).format(at);
     }
 
-    // How often `ago` is read again, and where the answer to "now" is kept. In
-    // the store rather than pushed at the elements, because an effect
-    // subscribes to what it reads: what a tick re-runs is exactly the bindings
-    // that asked the question, and a page with no relative time on it never
-    // starts the interval at all.
-    const TICK = 30_000;
-    const NOW = "~now";
-    let ticking = null;
+    // Where the answer to "now" is kept, one slot per pace: `ago` asks every
+    // half minute and `since` every second. In the store rather than pushed
+    // at the elements, because an effect subscribes to what it reads: what a
+    // tick re-runs is exactly the bindings that asked the question, and a
+    // page that asks nothing never starts an interval at all.
+    const ticking = new Map();
+
+    function now(name, period) {
+        // Started by the first binding that asks, and read whether or not it
+        // has ticked yet: the read is what subscribes this effect, so the
+        // first tick is what brings it back.
+        //
+        // And stopped again once a morph has taken the last of them away,
+        // since an interval outliving its readers is a timer nobody can find.
+        if (!ticking.has(name)) {
+            ticking.set(name, setInterval(() => {
+                if (slot(name).subscribers.size) return void write(name, Date.now());
+
+                clearInterval(ticking.get(name));
+                ticking.delete(name);
+            }, period));
+        }
+
+        return read(name) ?? Date.now();
+    }
 
     // The units a difference is read in, largest first, and nothing below a
     // minute: a clock that says "43 seconds ago" is asking to be watched. The
@@ -721,22 +740,7 @@
         const at = instantAt(value);
         if (at === null) return "";
 
-        // Started by the first binding that asks, and read whether or not it
-        // has ticked yet: the read is what subscribes this effect, so the
-        // first tick is what brings it back.
-        //
-        // And stopped again once a morph has taken the last of them away,
-        // since an interval outliving its readers is a timer nobody can find.
-        if (!ticking) {
-            ticking = setInterval(() => {
-                if (slot(NOW).subscribers.size) return void write(NOW, Date.now());
-
-                clearInterval(ticking);
-                ticking = null;
-            }, TICK);
-        }
-
-        const apart = at - (read(NOW) ?? Date.now());
+        const apart = at - now("~now", 30_000);
         const written = relative(style);
 
         for (const [unit, span] of UNITS) {
@@ -744,6 +748,32 @@
         }
 
         return written.format(0, "minute");
+    }
+
+    // How far this reader's clock is off the server's. The gap between a
+    // render's instant and now is the skew plus the trip the markup took,
+    // and the trip only ever adds, so the smallest gap seen is the best
+    // guess. So a phone set a minute wrong still counts a game clock right,
+    // to within the latency of its fastest response.
+    let offset = Infinity;
+
+    function since(value, rendered) {
+        const at = instantAt(value);
+        const then = instantAt(rendered);
+        if (at === null || then === null) return 0;
+
+        offset = Math.min(offset, Date.now() - then);
+
+        return Math.floor((now("~second", 1_000) - offset - at) / 1_000);
+    }
+
+    // Seconds the way a game clock or a stopwatch shows them, minutes not
+    // rolling over into hours: a match runs past sixty.
+    function clock(seconds) {
+        const whole = Math.trunc(seconds);
+        const apart = Math.abs(whole);
+
+        return `${whole < 0 ? "-" : ""}${Math.floor(apart / 60)}:${String(apart % 60).padStart(2, "0")}`;
     }
 
     // A formatter whose parts are the fields themselves, which is how a zone's

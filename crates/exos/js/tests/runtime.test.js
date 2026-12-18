@@ -2948,6 +2948,39 @@ test("relative time is re-read when the clock the page keeps moves", async () =>
     window.close();
 });
 
+// The server rendered the clock ten minutes after kickoff, to a phone whose
+// own clock runs a minute fast. What the phone counts is its own seconds since
+// the markup arrived, so the minute never shows.
+test("a game clock counts from the server's time whatever the reader's says", async () => {
+    const rendered = Date.parse(AT) + 600_000;
+    const window = boot(`<div id="host"></div>`);
+    window.Date.now = () => rendered + 60_000;
+
+    const RENDERED = new Date(rendered).toISOString();
+    window.exos.applyPatch(
+        `<div id="host">${writes(`clock(since('${AT}', '${RENDERED}'))`)}</div>`,
+    );
+    await settled();
+
+    assert.equal(shown(window), "10:00");
+
+    window.exos.signals["~second"] = rendered + 60_000 + 65_000;
+    await settled();
+
+    assert.equal(shown(window), "11:05");
+
+    window.document.getElementById("at").remove();
+    await settled();
+    window.close();
+});
+
+test("a clock writes minutes past the hour and a count below zero", async () => {
+    const window = boot(writes("clock(5403) + ' ' + clock(-4)"));
+    await settled();
+
+    assert.equal(shown(window), "90:03 -0:04");
+});
+
 // A `datetime-local` control hands back a wall clock with no zone, and turning
 // it into an instant needs exactly the fact the server does not have.
 

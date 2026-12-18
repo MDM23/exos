@@ -306,6 +306,23 @@ that belongs in a `title` rather than in an element of its own.
 Relative time is re-read every half minute while something on the page is
 asking, and not at all while nothing is.
 
+### A clock that runs
+
+A stopwatch or a game clock counts every second, which `When` does not.
+`Js::<i32>::seconds_since(at)` is the count as an expression, so it adds to
+what the server already knows, is written with `to_clock`, and is sent with a
+handler like any other value:
+
+```rust
+let played = Js::<i32>::seconds_since(game.resumed).plus(game.seconds_played);
+
+view! { <strong {text(played.to_clock())}></strong> }
+```
+
+It counts from the server's clock rather than the reader's: the instant of
+the render travels along, so a phone set a minute wrong still shows the right
+time. It ticks only while something reads it.
+
 ### A time that belongs to a place
 
 A kickoff is at the venue, and every viewer of that fixture list has to see the

@@ -169,6 +169,19 @@ macro_rules! numeric {
 
 numeric!(f64, i32, u32);
 
+impl Js<i32> {
+    /// Seconds written the way a game clock shows them, `m:ss`, minutes not
+    /// rolling over into hours, and `-` in front of a negative count.
+    ///
+    /// ```
+    /// # use exos::Js;
+    /// assert_eq!(Js::<i32>::raw("remaining").to_clock().source(), "clock(remaining)");
+    /// ```
+    pub fn to_clock(self) -> Js<String> {
+        Js::raw(format!("clock({})", self.source()))
+    }
+}
+
 impl Js<String> {
     /// Whether the string is empty.
     pub fn is_empty(self) -> Js<bool> {

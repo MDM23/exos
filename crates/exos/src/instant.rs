@@ -425,6 +425,31 @@ impl When {
     }
 }
 
+impl Js<i32> {
+    /// Whole seconds since `at`, counted on every second while a binding
+    /// reads them, for a stopwatch or a game clock.
+    ///
+    /// The instant of the render travels along, so the browser learns how far
+    /// its own clock is off and counts from the server's. A phone set a
+    /// minute wrong still shows the right time, to within the latency of the
+    /// response that brought it.
+    ///
+    /// ```
+    /// # use exos::{Instant, Js};
+    /// let kickoff = Instant::from_millis(1_787_130_000_000);
+    /// let game_time = Js::<i32>::seconds_since(kickoff).plus(600);
+    ///
+    /// assert!(game_time.source().contains("since(\"2026-08-19T09:00:00Z\", \""));
+    /// ```
+    pub fn seconds_since(at: Instant) -> Self {
+        Self::raw(format!(
+            "since({}, {})",
+            quote_js(&at.to_string()),
+            quote_js(&Instant::now().to_string()),
+        ))
+    }
+}
+
 /// So a message that reads a time takes the instant itself where nothing has
 /// to be said about how it is written, which is most call sites.
 impl From<Instant> for When {
