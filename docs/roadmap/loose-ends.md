@@ -27,7 +27,7 @@ is the client's: a greeting that is not the first means the connection behind it
 was dropped, and one fetch of the current URL brings back everything
 state-backed on the page at once.
 
-Four rules came out of writing it, and each is pinned by a test.
+Five rules came out of writing it, and each is pinned by a test.
 
 - **It morphs without re-seeding.** A navigation is a different page saying what
   its signals start as; a repair is the same page arriving again. Seeding it
@@ -35,6 +35,11 @@ Four rules came out of writing it, and each is pinned by a test.
   hiccuped.
 - **The first greeting repairs nothing.** The document arrived a moment ago, so
   there is no gap behind it.
+- **A restored document repairs as it loads.** A duplicated tab, a session
+  reopened or Back out of the cache is the page as it was first served, with
+  every publish since behind it. Its render instants are as old, and a clock
+  counting from them would stand still by that much, so it fetches itself back
+  without waiting for a stream it may not even open.
 - **A repair that lands after the tab moved on is dropped.** The URL is captured
   before the fetch and checked after it. A navigation fetches the page it lands
   on, so it has already repaired whatever the gap cost, and laying the page the

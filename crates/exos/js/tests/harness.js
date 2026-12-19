@@ -30,6 +30,16 @@ export function bootDev(body, ...plugins) {
 }
 
 /**
+ * The same page as the browser restores it rather than fetching it: a
+ * duplicated tab, a session reopened, Back taken out of the cache. The
+ * runtime repairs such a page as it loads, before a test could say what the
+ * server answers, so `answer` is said up front.
+ */
+export function bootRestored(body, answer) {
+    return booted(body, "", [], "", answer);
+}
+
+/**
  * The same page, served under `base` rather than at the root.
  *
  * The runtime works the base out from the URL its own script was loaded from,
@@ -40,7 +50,7 @@ export function bootUnder(base, body, ...plugins) {
     return booted(body, base, plugins);
 }
 
-function booted(body, base, plugins, query = "") {
+function booted(body, base, plugins, query = "", restoredTo = null) {
     // The tag the runtime reads its base out of. A real page gets this from
     // `exos::runtime()`, which is the same string with the same prefix on it.
     const script = `<script defer src="${base}/_exos/exos-0123456789ab.js${query}"></script>`;
@@ -106,6 +116,14 @@ function booted(body, base, plugins, query = "") {
     // with a live fragment already in it opens its stream on the last line of
     // the runtime rather than waiting for a mutation.
     window.transport = transports(window, navigations);
+
+    // What tells the runtime the document was restored: the navigation that
+    // brought it was a trip through history, which jsdom has no entries for.
+    if (restoredTo !== null) {
+        window.transport.responses.body = restoredTo;
+        window.performance.getEntriesByType = (type) =>
+            type === "navigation" ? [{ type: "back_forward" }] : [];
+    }
 
     window.eval(read("runtime"));
     for (const plugin of plugins) window.eval(read(plugin));

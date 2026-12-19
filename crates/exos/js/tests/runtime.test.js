@@ -8,7 +8,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { after, boot, bootDev, bootUnder, settled } from "./harness.js";
+import { after, boot, bootDev, bootRestored, bootUnder, settled } from "./harness.js";
 
 /** One row, declaring a signal and binding a class to it. */
 const row = (id = "row") =>
@@ -2576,6 +2576,37 @@ test("a reconnect fetches the page back to repair what the gap lost", async () =
     window.transport.responses.body = served(`<main>${live()}<p id="count">2</p></main>`);
 
     stream.emit("connection", "second");
+    await settled();
+
+    assert.equal(window.document.getElementById("count").textContent, "2");
+});
+
+// A duplicated tab is the page as the first tab was served it, published past
+// and with render instants a clock would read as that far off. It fetches
+// itself back as it loads, with nothing live on it needed.
+test("a restored document fetches itself back as it loads", async () => {
+    const window = bootRestored(`<p id="count">1</p>`, served(`<p id="count">2</p>`));
+    await settled();
+
+    assert.equal(window.document.getElementById("count").textContent, "2");
+});
+
+test("a fetched document does not fetch itself again", async () => {
+    const window = boot(`<p id="count">1</p>`);
+    await settled();
+
+    assert.equal(window.transport.requests.length, 0);
+});
+
+// Back can hand over the page whole, scripts and all, out of the back-forward
+// cache. Nothing loads then, so `pageshow` is what says it came back.
+test("a page the back-forward cache kept fetches itself back when shown", async () => {
+    const window = boot(`<p id="count">1</p>`);
+    window.transport.responses.body = served(`<p id="count">2</p>`);
+
+    const shown = new window.Event("pageshow");
+    Object.defineProperty(shown, "persisted", { value: true });
+    window.dispatchEvent(shown);
     await settled();
 
     assert.equal(window.document.getElementById("count").textContent, "2");

@@ -754,7 +754,9 @@
     // render's instant and now is the skew plus the trip the markup took,
     // and the trip only ever adds, so the smallest gap seen is the best
     // guess. So a phone set a minute wrong still counts a game clock right,
-    // to within the latency of its fastest response.
+    // to within the latency of its fastest response. A restored document's
+    // instants are as old as the page, but it repairs itself on load, and
+    // the fresh instant that brings wins the minimum.
     let offset = Infinity;
 
     function since(value, rendered) {
@@ -2534,7 +2536,7 @@
         else run();
     }
 
-    // What a reconnect lost, fetched back.
+    // What a reconnect or a restored document lost, fetched back.
     //
     // EventSource reconnects on its own, and the server forgets a connection
     // when its stream drops, so anything published in between reached nobody.
@@ -2574,10 +2576,9 @@
             present(next);
         } catch (error) {
             // Quietly, and without the fallback to a full load that a
-            // navigation makes. The stream has only just come back and the
-            // network may still be unsteady; a stale fragment until the next
-            // reconnect is the smaller failure.
-            console.error("[exos] could not repair after a reconnect:", error);
+            // navigation makes. The network may still be unsteady, and a
+            // stale fragment until the next reconnect is the smaller failure.
+            console.error("[exos] could not repair the page:", error);
         }
     }
 
@@ -2746,4 +2747,14 @@
     // fragments already in it would never announce them and would receive
     // nothing until something else happened to mutate the DOM.
     syncSubscriptions();
+
+    // A document the browser restored rather than fetched is the page as it
+    // was first served: a duplicated tab, a session reopened, or Back taken
+    // out of the cache. Its fragments missed every publish since, and its
+    // render instants are as old as the page, which `since` would read as a
+    // clock that far off. One repair brings both back, as after a reconnect.
+    if (performance.getEntriesByType?.("navigation")[0]?.type === "back_forward") repair();
+    addEventListener("pageshow", (ev) => {
+        if (ev.persisted) repair();
+    });
 })();

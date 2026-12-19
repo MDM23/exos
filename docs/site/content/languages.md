@@ -321,7 +321,9 @@ view! { <strong {text(played.to_clock())}></strong> }
 
 It counts from the server's clock rather than the reader's: the instant of
 the render travels along, so a phone set a minute wrong still shows the right
-time. It ticks only while something reads it.
+time. A tab the browser restored, duplicated or brought back with Back fetches
+itself once as it loads, so the instant it counts from is a fresh one. It ticks
+only while something reads it.
 
 ### A time that belongs to a place
 
