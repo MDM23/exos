@@ -690,13 +690,18 @@
     // page that asks nothing never starts a timer at all.
     const ticking = new Map();
 
-    // Started by the first binding that asks, and read whether or not it has
-    // ticked yet: the read is what subscribes this effect, so the first tick
-    // is what brings it back.
+    // Started by the first binding that asks, with the time as it is then.
+    // A slot whose last reader went away still holds the instant it stopped
+    // at, so a clock coming back on Back would otherwise count from there
+    // until its first tick. The read is what subscribes this effect, so the
+    // next tick is what brings it back.
     function now(name, period, phase = 0) {
-        if (!ticking.has(name)) tick(name, period, phase);
+        if (!ticking.has(name)) {
+            write(name, Date.now());
+            tick(name, period, phase);
+        }
 
-        return read(name) ?? Date.now();
+        return read(name);
     }
 
     // Fires on the server's clock, just past each `phase` of `period`, rather
@@ -782,13 +787,16 @@
     const STARTING = 4;
 
     let guessed = Infinity;
-    let measured = null;
     let samples = [];
     let synchronised = -Infinity;
     let synchronising = false;
 
+    // The measured skew lives in the store, so every clock shown subscribes
+    // to it and re-reads the moment a better one is back rather than at its
+    // next tick, which for a page that guessed from an old render is a whole
+    // wrong second.
     function skew() {
-        return measured ?? (Number.isFinite(guessed) ? guessed : 0);
+        return read("~skew") ?? (Number.isFinite(guessed) ? guessed : 0);
     }
 
     // Asks for the server's clock up to `exchanges` times, and stops asking
@@ -811,12 +819,7 @@
 
                 samples = [...samples, { skew: (sent + received) / 2 - server, trip: received - sent }]
                     .slice(-KEPT);
-                measured = samples.reduce((best, it) => (it.trip < best.trip ? it : best)).skew;
-
-                // Every clock shown re-reads now rather than at its next
-                // tick, which for a page that guessed from an old render is
-                // a whole wrong second.
-                for (const name of ticking.keys()) write(name, Date.now());
+                write("~skew", samples.reduce((best, it) => (it.trip < best.trip ? it : best)).skew);
 
                 if (received - sent < FAST_ENOUGH) break;
             }

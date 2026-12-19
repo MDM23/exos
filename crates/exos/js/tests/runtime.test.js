@@ -3095,6 +3095,30 @@ test("a game clock ticks the moment its second is up", async () => {
     window.close();
 });
 
+test("a game clock coming back counts from now, not from when it left", async () => {
+    const window = clocked();
+    let at = Date.parse(AT) + 600_500;
+    window.Date.now = () => at;
+
+    const pending = [];
+    window.setTimeout = (run) => pending.push(run);
+
+    show(window);
+    await settled();
+    assert.equal(shown(window), "10:00");
+
+    window.exos.applyPatch(`<div id="host"></div>`);
+    await settled();
+    for (const run of pending.splice(0)) run();
+
+    at += 5_000;
+    show(window);
+    await settled();
+
+    assert.equal(shown(window), "10:05");
+    window.close();
+});
+
 test("a clock writes minutes past the hour and a count below zero", async () => {
     const window = boot(writes("clock(5403) + ' ' + clock(-4)"));
     await settled();
