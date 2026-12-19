@@ -180,6 +180,50 @@ impl Js<i32> {
     pub fn to_clock(self) -> Js<String> {
         Js::raw(format!("clock({})", self.source()))
     }
+
+    /// `a / b`, cut towards zero as Rust cuts an integer division, where
+    /// JavaScript would hand back a fraction.
+    ///
+    /// ```
+    /// # use exos::Js;
+    /// assert_eq!(Js::<i32>::raw("s").divided_by(60).source(), "Math.trunc(s / 60)");
+    /// ```
+    pub fn divided_by(self, other: impl IntoJs<i32>) -> Self {
+        Self::raw(format!(
+            "Math.trunc({} / {})",
+            self.grouped(),
+            other.into_js().grouped()
+        ))
+    }
+
+    /// `a % b`, with the sign of `a` as in Rust.
+    ///
+    /// ```
+    /// # use exos::Js;
+    /// assert_eq!(Js::<i32>::raw("s").remainder(60).source(), "s % 60");
+    /// ```
+    pub fn remainder(self, other: impl IntoJs<i32>) -> Self {
+        Self::raw(format!(
+            "{} % {}",
+            self.grouped(),
+            other.into_js().grouped()
+        ))
+    }
+
+    /// The number with zeros in front up to `width` digits, as the seconds
+    /// of a clock are written: `05`. The zeros go in front of a minus sign
+    /// too, `0-5`, so this is for a number that is never negative.
+    ///
+    /// ```
+    /// # use exos::Js;
+    /// assert_eq!(Js::<i32>::raw("s").to_padded(2).source(), "String(s).padStart(2, \"0\")");
+    /// ```
+    pub fn to_padded(self, width: u32) -> Js<String> {
+        Js::raw(format!(
+            "String({}).padStart({width}, \"0\")",
+            self.grouped()
+        ))
+    }
 }
 
 impl Js<String> {

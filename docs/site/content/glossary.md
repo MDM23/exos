@@ -120,6 +120,7 @@ one by hand: they come out of handles, callers and the combinators below. See
 | `gt`, `lt`, `ge`, `le`, `plus`, `minus` | On `Js<f64>`, `Js<i32>`, `Js<u32>` |
 | `Js::<i32>::seconds_since(at)` | Whole seconds since an instant, counted every second while read, from the server's clock rather than the reader's |
 | `to_clock` | On `Js<i32>`, seconds written `m:ss` the way a game clock shows them |
+| `divided_by`, `remainder`, `to_padded` | On `Js<i32>`, division cut towards zero, the remainder, and the number written with zeros up to a width |
 | `is_empty`, `len`, `contains`, `to_lowercase`, `trim` | On `Js<String>` |
 | `len`, `is_empty`, `any`, `contains` | On `Js<Vec<T>>` |
 | `when(condition, body)` | The branch that survives to the browser, since `Js<bool>` is not `bool` |
