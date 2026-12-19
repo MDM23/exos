@@ -8,7 +8,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { after, boot, bootDev, bootRestored, bootUnder, settled } from "./harness.js";
+import { after, boot, bootDev, bootUnder, settled } from "./harness.js";
 
 /** One row, declaring a signal and binding a class to it. */
 const row = (id = "row") =>
@@ -2581,23 +2581,6 @@ test("a reconnect fetches the page back to repair what the gap lost", async () =
     assert.equal(window.document.getElementById("count").textContent, "2");
 });
 
-// A duplicated tab is the page as the first tab was served it, published past
-// and with render instants a clock would read as that far off. It fetches
-// itself back as it loads, with nothing live on it needed.
-test("a restored document fetches itself back as it loads", async () => {
-    const window = bootRestored(`<p id="count">1</p>`, served(`<p id="count">2</p>`));
-    await settled();
-
-    assert.equal(window.document.getElementById("count").textContent, "2");
-});
-
-test("a fetched document does not fetch itself again", async () => {
-    const window = boot(`<p id="count">1</p>`);
-    await settled();
-
-    assert.equal(window.transport.requests.length, 0);
-});
-
 // Back can hand over the page whole, scripts and all, out of the back-forward
 // cache. Nothing loads then, so `pageshow` is what says it came back.
 test("a page the back-forward cache kept fetches itself back when shown", async () => {
@@ -2898,6 +2881,21 @@ const writes = (source) => `<p id="at" data-text="${source}"></p>`;
 
 const shown = (window) => window.document.getElementById("at").textContent;
 
+/** A page about to show a game clock, which is what asks for the server's. */
+const clocked = () => boot(`<div id="host"></div>`);
+
+/** The clock since `AT`, rendered as the reader's own clock says now. */
+const show = (window) => {
+    const rendered = new Date(window.Date.now()).toISOString();
+    window.exos.applyPatch(
+        `<div id="host">${writes(`clock(since('${AT}', '${rendered}'))`)}</div>`,
+    );
+};
+
+/** How often the page asked for the server's clock. */
+const asked = (window) =>
+    window.transport.requests.filter((it) => it.url.endsWith("/_exos/clock")).length;
+
 test("a date is written the way the page's language writes one", async () => {
     const window = boot(writes(`date('${AT}', 'long', 'UTC')`));
     await settled();
@@ -2980,12 +2978,13 @@ test("relative time is re-read when the clock the page keeps moves", async () =>
 });
 
 // The server rendered the clock ten minutes after kickoff, to a phone whose
-// own clock runs a minute fast. What the phone counts is its own seconds since
-// the markup arrived, so the minute never shows.
-test("a game clock counts from the server's time whatever the reader's says", async () => {
+// own clock runs a minute fast. Until the server answers for its clock, the
+// render's instant stands in, so the minute never shows.
+test("a game clock counts from the render's instant until the server answers", async () => {
     const rendered = Date.parse(AT) + 600_000;
     const window = boot(`<div id="host"></div>`);
     window.Date.now = () => rendered + 60_000;
+    window.transport.responses.held = new Promise(() => {});
 
     const RENDERED = new Date(rendered).toISOString();
     window.exos.applyPatch(
@@ -2995,10 +2994,101 @@ test("a game clock counts from the server's time whatever the reader's says", as
 
     assert.equal(shown(window), "10:00");
 
-    window.exos.signals["~second"] = rendered + 60_000 + 65_000;
+    window.exos.signals["~second@0"] = rendered + 60_000 + 65_000;
     await settled();
 
     assert.equal(shown(window), "11:05");
+
+    window.document.getElementById("at").remove();
+    await settled();
+    window.close();
+});
+
+// A duplicated tab is the page as the first tab was served it, an hour ago,
+// so its render's instant would hold the clock back by that hour. The server
+// answering for its clock, halfway through each round trip as NTP reads it,
+// is what the count goes by once it is back.
+test("a game clock counts from the server's clock however old the page is", async () => {
+    const server = Date.parse(AT) + 600_000;
+    const window = boot(`<div id="host"></div>`);
+    window.Date.now = () => server + 60_000;
+    window.transport.responses.clock = () => server;
+
+    const RENDERED = new Date(server - 3_600_000).toISOString();
+    window.exos.applyPatch(
+        `<div id="host">${writes(`clock(since('${AT}', '${RENDERED}'))`)}</div>`,
+    );
+    await settled();
+
+    assert.equal(shown(window), "10:00");
+    assert.equal(asked(window), 1, "a trip that fast leaves nothing to win");
+
+    window.document.getElementById("at").remove();
+    await settled();
+    window.close();
+});
+
+// A clubhouse behind one address shares a rate limit. A slow trip is worth
+// asking again for, but a second later rather than at once, and a refusal
+// ends the asking: the render's instant goes on standing in.
+test("the server's clock is asked again a second after a slow trip", async () => {
+    const window = clocked();
+    let now = Date.parse(AT);
+    window.Date.now = () => (now += 25);
+
+    const waits = [];
+    const timeout = window.setTimeout;
+    window.setTimeout = (run, wait) => {
+        if (wait) waits.push(wait);
+        return timeout(run, wait);
+    };
+
+    show(window);
+    await settled();
+
+    assert.equal(asked(window), 1);
+    assert.ok(waits.includes(1_000), "the next exchange waits a second");
+    window.close();
+});
+
+test("a refused exchange ends the asking", async () => {
+    const window = clocked();
+    window.Date.now = () => Date.parse(AT) + 600_000;
+    window.transport.responses.status = 429;
+
+    show(window);
+    await settled();
+
+    assert.equal(asked(window), 1);
+    assert.equal(shown(window), "10:00");
+    window.close();
+});
+
+// Kickoff fell a quarter past a whole second, and the page asks a tenth past.
+// The count turns a quarter past every second, so that is when the tick
+// comes, a few milliseconds after, and not a second after whenever the page
+// happened to ask. Two tabs showing the clock turn it together.
+test("a game clock ticks the moment its second is up", async () => {
+    const kickoff = Date.parse(AT) + 250;
+    const window = boot(`<div id="host"></div>`);
+    window.Date.now = () => kickoff + 600_000 - 150;
+
+    const waits = [];
+    const timeout = window.setTimeout;
+    window.setTimeout = (run, wait) => {
+        if (wait) waits.push(wait);
+        return timeout(run, wait);
+    };
+
+    const KICKOFF = new Date(kickoff).toISOString();
+    const RENDERED = new Date(window.Date.now()).toISOString();
+    window.exos.applyPatch(
+        `<div id="host">${writes(`clock(since('${KICKOFF}', '${RENDERED}'))`)}</div>`,
+    );
+    await settled();
+
+    assert.equal(shown(window), "9:59");
+    assert.deepEqual(waits, [155]);
 
     window.document.getElementById("at").remove();
     await settled();

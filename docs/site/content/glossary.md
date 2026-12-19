@@ -48,7 +48,7 @@ test writes `exos::app()` in the helper that serves it.
 | `Link::keep_scroll()`, `Link::reload()` | Keeps the scroll position across the navigation, or loads the page as a whole document instead |
 | `Link::sticky_query()` | Opens the page with the query it was last left with in this tab, for a nav bar's link to a list |
 | `name::get(..)`, `name::post(..)`, … | Records a call to it, with the payload type checked |
-| `Page` | A whole document, answering `no-cache, private` |
+| `Page` | A whole document, answering `no-store, private` |
 | `Markup` | A fragment, as a response and as the type every template produces |
 
 ## Rendering

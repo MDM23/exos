@@ -687,26 +687,34 @@
     // half minute and `since` every second. In the store rather than pushed
     // at the elements, because an effect subscribes to what it reads: what a
     // tick re-runs is exactly the bindings that asked the question, and a
-    // page that asks nothing never starts an interval at all.
+    // page that asks nothing never starts a timer at all.
     const ticking = new Map();
 
-    function now(name, period) {
-        // Started by the first binding that asks, and read whether or not it
-        // has ticked yet: the read is what subscribes this effect, so the
-        // first tick is what brings it back.
-        //
-        // And stopped again once a morph has taken the last of them away,
-        // since an interval outliving its readers is a timer nobody can find.
-        if (!ticking.has(name)) {
-            ticking.set(name, setInterval(() => {
-                if (slot(name).subscribers.size) return void write(name, Date.now());
-
-                clearInterval(ticking.get(name));
-                ticking.delete(name);
-            }, period));
-        }
+    // Started by the first binding that asks, and read whether or not it has
+    // ticked yet: the read is what subscribes this effect, so the first tick
+    // is what brings it back.
+    function now(name, period, phase = 0) {
+        if (!ticking.has(name)) tick(name, period, phase);
 
         return read(name) ?? Date.now();
+    }
+
+    // Fires on the server's clock, just past each `phase` of `period`, rather
+    // than every `period` from whenever the first reader asked. So two tabs
+    // counting the same clock turn their digit together, and at the moment it
+    // is due. The few milliseconds past are for a timer that fires early.
+    //
+    // Stopped once a morph has taken the last reader away, since a timer
+    // outliving its readers is a timer nobody can find.
+    function tick(name, period, phase) {
+        const into = (((Date.now() - skew() - phase) % period) + period) % period;
+
+        ticking.set(name, setTimeout(() => {
+            if (!slot(name).subscribers.size) return void ticking.delete(name);
+
+            write(name, Date.now());
+            tick(name, period, phase);
+        }, period - into + 5));
     }
 
     // The units a difference is read in, largest first, and nothing below a
@@ -750,23 +758,99 @@
         return written.format(0, "minute");
     }
 
-    // How far this reader's clock is off the server's. The gap between a
-    // render's instant and now is the skew plus the trip the markup took,
-    // and the trip only ever adds, so the smallest gap seen is the best
-    // guess. So a phone set a minute wrong still counts a game clock right,
-    // to within the latency of its fastest response. A restored document's
-    // instants are as old as the page, but it repairs itself on load, and
-    // the fresh instant that brings wins the minimum.
-    let offset = Infinity;
+    // How far this reader's clock is ahead of the server's, in milliseconds.
+    //
+    // Measured the way NTP measures it. The time the server answers with
+    // sits halfway through the round trip that fetched it, so the error is at
+    // most half that trip, and of the last few exchanges the fastest is the
+    // one to believe: NTP's clock filter. A phone set a minute wrong still
+    // counts a game clock to within a few milliseconds of every other screen.
+    //
+    // Until the first exchange is back, the instant a render carries stands
+    // in. The gap between it and now is the skew plus the trip the markup
+    // took, and the trip only ever adds, so the smallest gap seen is the best
+    // guess there is.
+    //
+    // A clubhouse behind one address shares a rate limit, so the asking is
+    // frugal: up to four exchanges a second apart when a clock is first read
+    // or the tab comes back, one every five minutes after, none after a trip
+    // fast enough that nothing is left to win, and none after a refusal.
+    const FAST_ENOUGH = 20;
+    const KEPT = 8;
+    const RESYNCHRONISE = 300_000;
+    const SPACING = 1_000;
+    const STARTING = 4;
+
+    let guessed = Infinity;
+    let measured = null;
+    let samples = [];
+    let synchronised = -Infinity;
+    let synchronising = false;
+
+    function skew() {
+        return measured ?? (Number.isFinite(guessed) ? guessed : 0);
+    }
+
+    // Asks for the server's clock up to `exchanges` times, and stops asking
+    // early once a trip was fast enough or the server refused.
+    async function synchronise(exchanges) {
+        if (synchronising) return;
+        synchronising = true;
+        synchronised = Date.now();
+
+        try {
+            for (let exchange = 0; exchange < exchanges; exchange++) {
+                if (exchange) await new Promise((resolve) => setTimeout(resolve, SPACING));
+
+                const sent = Date.now();
+                const response = await fetch(`${BASE}/_exos/clock`, { cache: "no-store" });
+                const server = Number(await response.text());
+                const received = Date.now();
+
+                if (!response.ok || !Number.isFinite(server)) break;
+
+                samples = [...samples, { skew: (sent + received) / 2 - server, trip: received - sent }]
+                    .slice(-KEPT);
+                measured = samples.reduce((best, it) => (it.trip < best.trip ? it : best)).skew;
+
+                // Every clock shown re-reads now rather than at its next
+                // tick, which for a page that guessed from an old render is
+                // a whole wrong second.
+                for (const name of ticking.keys()) write(name, Date.now());
+
+                if (received - sent < FAST_ENOUGH) break;
+            }
+        } catch (error) {
+            // The guess goes on standing in, and the next ask tries again.
+            console.error("[exos] could not ask the server for its clock:", error);
+        } finally {
+            synchronising = false;
+        }
+    }
+
+    // A laptop that slept or a clock set by hand moved it in between, so
+    // what was measured before says nothing any more. The next clock read
+    // asks again, so a page that shows none by now asks nothing.
+    document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState !== "visible") return;
+
+        samples = [];
+        synchronised = -Infinity;
+    });
 
     function since(value, rendered) {
         const at = instantAt(value);
         const then = instantAt(rendered);
         if (at === null || then === null) return 0;
 
-        offset = Math.min(offset, Date.now() - then);
+        guessed = Math.min(guessed, Date.now() - then);
+        if (Date.now() - synchronised > RESYNCHRONISE) synchronise(samples.length ? 1 : STARTING);
 
-        return Math.floor((now("~second", 1_000) - offset - at) / 1_000);
+        // Ticking on the clock's own phase, so the count turns the moment its
+        // second is up, whichever millisecond it started on.
+        const phase = ((at % 1_000) + 1_000) % 1_000;
+
+        return Math.floor((now(`~second@${phase}`, 1_000, phase) - skew() - at) / 1_000);
     }
 
     // Seconds the way a game clock or a stopwatch shows them, minutes not
@@ -2748,12 +2832,11 @@
     // nothing until something else happened to mutate the DOM.
     syncSubscriptions();
 
-    // A document the browser restored rather than fetched is the page as it
-    // was first served: a duplicated tab, a session reopened, or Back taken
-    // out of the cache. Its fragments missed every publish since, and its
-    // render instants are as old as the page, which `since` would read as a
-    // clock that far off. One repair brings both back, as after a reconnect.
-    if (performance.getEntriesByType?.("navigation")[0]?.type === "back_forward") repair();
+    // A page the back/forward cache kept comes back whole, scripts and all,
+    // with every publish since missed. Nothing loads then, so `pageshow` is
+    // what says it came back, and one repair catches it up as after a
+    // reconnect. Anything else Back or a duplicated tab shows is fetched
+    // anew, since a page is never stored.
     addEventListener("pageshow", (ev) => {
         if (ev.persisted) repair();
     });

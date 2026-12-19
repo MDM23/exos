@@ -14,10 +14,12 @@ use crate::Markup;
 /// a crawler gets no JavaScript, so the document is the only representation
 /// that always works.
 ///
-/// The caching policy is `no-cache, private` rather than `no-store`. A
-/// no-store document is ineligible for the back/forward cache, and keeping
-/// history restorable is worth more than refusing to store a page that must be
-/// revalidated anyway.
+/// The caching policy is `no-store`. A page shows state that moves on, and a
+/// browser restoring a stored one, for a duplicated tab, a reopened session or
+/// Back, shows it as it was, every live fragment and every clock with it.
+/// Revalidating does not help, since history ignores it. What `no-store` costs
+/// is the back/forward cache, which exos rarely reaches anyway: moving between
+/// its pages happens inside one document.
 ///
 /// A route that sometimes answers with something else says so in its return
 /// type. `Result<Page, `[`Redirect`](axum::response::Redirect)`>` is a page
@@ -37,7 +39,7 @@ impl IntoResponse for Page {
 
         response.headers_mut().insert(
             header::CACHE_CONTROL,
-            HeaderValue::from_static("no-cache, private"),
+            HeaderValue::from_static("no-store, private"),
         );
 
         response
@@ -72,7 +74,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_page_is_html_that_caches_but_revalidates() {
+    fn a_page_is_html_that_is_never_stored() {
         let response = Page(Markup(String::from("<p></p>"))).into_response();
         let headers = response.headers();
 
@@ -82,7 +84,7 @@ mod tests {
         );
         assert_eq!(
             headers.get(header::CACHE_CONTROL).expect("a policy"),
-            "no-cache, private"
+            "no-store, private"
         );
     }
 

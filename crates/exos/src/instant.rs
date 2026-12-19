@@ -35,6 +35,7 @@ use core::{
 };
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use axum::{Router, http::header, response::IntoResponse, routing::get};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 
 use crate::{
@@ -511,6 +512,30 @@ impl<'de> Deserialize<'de> for Instant {
 }
 
 // -----------------------------------------------------------------------------
+//                              THE SERVER'S CLOCK
+// -----------------------------------------------------------------------------
+
+/// Where the browser asks what time it is here, NTP's exchange cut down to
+/// what a page can do; see `synchronise` in the runtime.
+const CLOCK: &str = "/_exos/clock";
+
+/// The route the runtime sets its clock by. Merged outside the application's
+/// own middleware, so nothing slow runs between the request arriving and the
+/// time it is answered with.
+pub(crate) fn routes() -> Router {
+    Router::new().route(CLOCK, get(clock))
+}
+
+/// Milliseconds since the epoch, by the system clock. Never stored anywhere,
+/// since a time out of a cache is the one answer this cannot give.
+async fn clock() -> impl IntoResponse {
+    (
+        [(header::CACHE_CONTROL, "no-store")],
+        Instant::now().millis().to_string(),
+    )
+}
+
+// -----------------------------------------------------------------------------
 //                                     TESTS
 // -----------------------------------------------------------------------------
 
@@ -647,5 +672,25 @@ mod tests {
             serde_json::from_str::<Instant>(&written).expect("round trips"),
             at,
         );
+    }
+
+    /// The browser sets its clock by this, so it is now and never a copy
+    /// out of a cache.
+    #[tokio::test]
+    async fn the_server_clock_answers_with_now_and_is_never_stored() {
+        let before = Instant::now().millis();
+        let response = clock().await.into_response();
+
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+
+        let body = axum::body::to_bytes(response.into_body(), 64)
+            .await
+            .expect("a body");
+        let answered: i64 = std::str::from_utf8(&body)
+            .expect("text")
+            .parse()
+            .expect("milliseconds");
+
+        assert!((before..=Instant::now().millis()).contains(&answered));
     }
 }

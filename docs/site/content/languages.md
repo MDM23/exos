@@ -319,11 +319,21 @@ let played = Js::<i32>::seconds_since(game.resumed).plus(game.seconds_played);
 view! { <strong {text(played.to_clock())}></strong> }
 ```
 
-It counts from the server's clock rather than the reader's: the instant of
-the render travels along, so a phone set a minute wrong still shows the right
-time. A tab the browser restored, duplicated or brought back with Back fetches
-itself once as it loads, so the instant it counts from is a fresh one. It ticks
-only while something reads it.
+It counts from the server's clock rather than the reader's. The runtime sets
+its clock by `/_exos/clock` the way NTP does: the server's answer taken as
+halfway through the round trip, and of the last eight the fastest believed.
+Until the first is back, the instant of the render stands in. So a phone set a
+minute wrong still shows the right time, to within a few milliseconds of every
+other screen.
+
+It asks sparingly, since a clubhouse behind one address shares whatever rate
+limit is in front of the server: up to four exchanges a second apart when a
+clock is first read or the tab is looked at again, one every five minutes
+after, and none once a trip took under 20 ms or the server refused one.
+
+It ticks only while something reads it, and on its own second rather than on
+the reader's: a clock started a quarter past a whole second turns a quarter
+past every second, so two tabs showing it turn it together.
 
 ### A time that belongs to a place
 

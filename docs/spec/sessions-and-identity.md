@@ -247,7 +247,7 @@ of somebody else's page verifies against a different name and the topic is
 dropped. Rendering a live fragment calls `session().start()`, so an anonymous
 visitor served one gets a name, which is a cookie and nothing else. Caching does
 not suffer, because [`Page`](../../crates/exos/src/response.rs) already answers
-`no-cache, private`.
+`no-store, private`.
 
 What made it more than an afternoon is that `publish` renders outside any
 request, where `session()` panics by design, and `Fragment::to_markup` wrote
