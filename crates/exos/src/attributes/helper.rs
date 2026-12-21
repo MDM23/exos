@@ -146,11 +146,13 @@ impl Link {
 
     /// Opens the page with the query it was last left with in this tab.
     ///
-    /// For a nav bar's link to a list, so the search and filters a reader set
-    /// there are waiting when they come back to it. The query is kept only
-    /// while the page being read is at this link's own path: the same list
-    /// under a record's path, `/clubs/7/members` rather than `/members`, is a
-    /// view of that record, and refining it leaves the kept query alone.
+    /// For a link to a list, so the search and filters a reader set there are
+    /// waiting when they come back to it. A list declared
+    /// `#[exos::get("/members", sticky_query)]` has its `link()` write this,
+    /// so no link to it can forget. The query is kept only while the page
+    /// being read is at this link's own path: the same list under a record's
+    /// path, `/clubs/7/members` rather than `/members`, is a view of that
+    /// record, and refining it leaves the kept query alone.
     ///
     /// ```rust
     /// # use exos::{attributes::Link, Markup, view};

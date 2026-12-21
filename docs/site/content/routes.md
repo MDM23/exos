@@ -141,17 +141,20 @@ view! {
 }
 ```
 
-`sticky_query` on a nav bar's link to that list brings back the query it was
-last left with in this tab. Only the link's own path keeps one, so the same
-list scoped under a record, `/clubs/7/members` rather than `/members`, is a view
-of that record and refining it leaves the link alone:
+A list declared `sticky_query` opens with the query it was last left with in
+this tab, from every link its `link()` writes: the nav bar's, a crumb, a form's
+cancel. Only the list's own path keeps one, so the same list scoped under a
+record, `/clubs/7/members` rather than `/members`, is a view of that record and
+refining it leaves the list's query alone:
 
 ```rust
-view! { <a {members::link().section().sticky_query()}>"Members"</a> }
+#[exos::get("/members", sticky_query)]
+async fn members(Query(query): Query<Search>) -> Page { /* ... */ }
 ```
 
 An action's `Effect::navigate` to such a list without a query of its own, as
 back to it after creating a record, brings that query back the same way.
+`Link::sticky_query()` does the same for a single link.
 
 For anything that is not a route, `exos::url` joins a path to the base:
 

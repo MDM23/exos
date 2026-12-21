@@ -2,13 +2,16 @@
 
 use proc_macro2::{Span, TokenStream};
 use quote::quote;
-use syn::{FnArg, Ident, ItemFn, LitStr, PathArguments, Type};
+use syn::{
+    FnArg, Ident, ItemFn, LitStr, PathArguments, Token, Type,
+    parse::{ParseStream, Parser as _},
+};
 
 /// Expands one method attribute into the function, its registration and the
 /// typed caller that goes with it.
 pub(crate) fn expand(attribute: TokenStream, item: TokenStream, method: &str) -> TokenStream {
-    let path = match syn::parse2::<LitStr>(attribute) {
-        Ok(path) => path,
+    let (path, sticky_query) = match flagged.parse2(attribute) {
+        Ok(parsed) => parsed,
         Err(error) => return error.to_compile_error(),
     };
 
@@ -23,7 +26,7 @@ pub(crate) fn expand(attribute: TokenStream, item: TokenStream, method: &str) ->
 
     let name = &function.sig.ident;
     let method = Ident::new(method, name.span());
-    let caller = caller(&function, &path, &method);
+    let caller = caller(&function, &path, &method, sticky_query);
 
     quote! {
         #function
@@ -40,6 +43,25 @@ pub(crate) fn expand(attribute: TokenStream, item: TokenStream, method: &str) ->
     }
 }
 
+/// Reads the path and, after it, the one flag a route takes: `sticky_query`,
+/// which makes every link to the route one.
+fn flagged(input: ParseStream<'_>) -> syn::Result<(LitStr, bool)> {
+    let path = input.parse()?;
+    let sticky_query = input.parse::<Option<Token![,]>>()?.is_some() && !input.is_empty();
+
+    if sticky_query {
+        let flag: Ident = input.parse()?;
+        if flag != "sticky_query" {
+            return Err(syn::Error::new(
+                flag.span(),
+                "the one flag a route takes is `sticky_query`",
+            ));
+        }
+    }
+
+    Ok((path, sticky_query))
+}
+
 /// Builds `mod <name> { pub fn <method>(..) }` from the handler's signature.
 ///
 /// A module and a function may share a name, since they live in different
@@ -49,7 +71,7 @@ pub(crate) fn expand(attribute: TokenStream, item: TokenStream, method: &str) ->
 /// positional argument, and `Model<T>` or `Json<T>` becomes the payload.
 /// Anything else is server-side and simply is not part of the client-visible
 /// signature.
-fn caller(function: &ItemFn, path: &LitStr, method: &Ident) -> TokenStream {
+fn caller(function: &ItemFn, path: &LitStr, method: &Ident, sticky_query: bool) -> TokenStream {
     let name = &function.sig.ident;
     let (path_types, body_type) = extractors(function);
     let (format, arguments, written) = template(path, name.span());
@@ -101,6 +123,7 @@ fn caller(function: &ItemFn, path: &LitStr, method: &Ident) -> TokenStream {
     );
 
     let link_summary = format!("An `<a>` pointing at `{}`.", path.value());
+    let sticky = sticky_query.then(|| quote! { .sticky_query() });
 
     quote! {
         #[doc = concat!("Typed client-side caller for [`", stringify!(#name), "`].")]
@@ -125,9 +148,11 @@ fn caller(function: &ItemFn, path: &LitStr, method: &Ident) -> TokenStream {
             ///
             /// [`section`](::exos::attributes::Link::section) marks it while a page below
             /// it is being read as well, which is what a nav bar's link to a
-            /// section wants.
+            /// section wants. A route declared `sticky_query` opens with the
+            /// query it was last left with; see
+            /// [`sticky_query`](::exos::attributes::Link::sticky_query).
             pub fn link(#(#path_parameters),*) -> ::exos::attributes::Link {
-                ::exos::attributes::Link::to(url(#(#arguments),*))
+                ::exos::attributes::Link::to(url(#(#arguments),*))#sticky
             }
 
             #[doc = #summary]
@@ -314,6 +339,25 @@ mod tests {
             "{expanded}"
         );
         assert!(expanded.contains("Link :: to (url (p0))"), "{expanded}");
+    }
+
+    /// A list declares once that it keeps its query, so no link to it can
+    /// forget to.
+    #[test]
+    fn a_sticky_route_links_with_its_query_kept() {
+        let sticky = expand_ok(r#""/files", sticky_query"#, "async fn files() {}");
+        let plain = expand_ok(r#""/files""#, "async fn files() {}");
+
+        assert!(
+            sticky.contains("Link :: to (url ()) . sticky_query ()"),
+            "{sticky}"
+        );
+        assert!(!plain.contains(". sticky_query ()"), "{plain}");
+    }
+
+    #[test]
+    fn refuses_a_flag_it_does_not_know() {
+        assert!(expand_ok(r#""/files", sticky"#, "async fn files() {}").contains("compile_error"));
     }
 
     /// Which encoder a parameter is written with, since the two differ only in

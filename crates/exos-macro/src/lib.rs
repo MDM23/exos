@@ -118,6 +118,10 @@ macro_rules! method_attribute {
         /// the URL, the path parameter's type and the payload type all
         /// checked. A module and a function may share a name, so the module
         /// sits beside the handler rather than shadowing it.
+        ///
+        /// A list declared `#[exos::get("/members", sticky_query)]` has its
+        /// `link()` write `exos::attributes::Link::sticky_query`, so every link
+        /// to it opens with the query it was last left with in this tab.
         #[proc_macro_attribute]
         pub fn $name(attribute: TokenStream, item: TokenStream) -> TokenStream {
             route::expand(attribute.into(), item.into(), stringify!($name)).into()
