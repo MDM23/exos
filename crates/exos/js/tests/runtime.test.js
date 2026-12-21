@@ -1435,6 +1435,30 @@ test("a step after a navigation lands on the page it arrived at", async () => {
     assert.equal(window.document.getElementById("note")?.textContent, "saved");
 });
 
+// The bug: creating a record in a filtered list sent the reader back to the
+// list unfiltered, though the sidebar's link to it kept the filter.
+test("an action's navigation to a list brings back the query it was left with", async () => {
+    const window = boot(`<a href="/games" data-sticky-query>games</a>`);
+    const fetched = [];
+    const post = window.fetch;
+    window.fetch = (url, options) => {
+        if (options.method) return post(url, options);
+        fetched.push(url);
+        return Promise.resolve({ text: async () => `<a href="/games" data-sticky-query>games</a>`, url });
+    };
+
+    await window.exos.navigate("http://localhost/games?competition=7", true);
+    await window.exos.navigate("http://localhost/games/create", true);
+
+    window.transport.responses.status = 200;
+    window.transport.responses.type = "text/event-stream";
+    window.transport.responses.body = `event: navigate\ndata: /games\n\n`;
+    await posted(window);
+    await settled();
+
+    assert.equal(fetched.at(-1), "http://localhost/games?competition=7");
+});
+
 test("a failure with nothing to apply is announced rather than swallowed", async () => {
     const window = boot(`<p>x</p>`);
     const seen = [];

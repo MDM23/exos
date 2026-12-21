@@ -150,6 +150,9 @@ of that record and refining it leaves the link alone:
 view! { <a {members::link().section().sticky_query()}>"Members"</a> }
 ```
 
+An action's `Effect::navigate` to such a list without a query of its own, as
+back to it after creating a record, brings that query back the same way.
+
 For anything that is not a route, `exos::url` joins a path to the base:
 
 ```rust

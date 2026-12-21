@@ -242,6 +242,11 @@ impl Effect {
     }
 
     /// Adds a navigation.
+    ///
+    /// A `url` without a query, to a list a sticky link kept one for, lands
+    /// on the list as the reader left it, so `Effect::navigate(clubs::url())`
+    /// after creating a club returns to the clubs they had searched for; see
+    /// [`Link::sticky_query`](crate::attributes::Link::sticky_query).
     pub fn and_navigate(self, url: impl Into<String>) -> Self {
         self.push(Step::Navigate(url.into()))
     }

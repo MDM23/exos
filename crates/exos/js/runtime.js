@@ -1881,7 +1881,7 @@
                 break;
 
             case "navigate":
-                return navigate(payload, true);
+                return navigate(stuck(payload), true);
 
             case "page":
                 // A page handed over by an action is a navigation that saved a
@@ -2263,6 +2263,17 @@
                 link.search = sessionStorage.getItem(key) ?? link.search;
             }
         } catch {}
+    }
+
+    // An action sending the reader to a list without a query of its own, as
+    // back to it after creating a record, is a sticky link the server
+    // followed: it lands on the list as the reader left it in this tab.
+    function stuck(href) {
+        const url = new URL(href, location.href);
+        try {
+            if (!url.search) url.search = sessionStorage.getItem(`exos:query:${url.pathname}`) ?? "";
+        } catch {}
+        return url.href;
     }
 
     // Where the reader was, kept on the history entry it belongs to. The
