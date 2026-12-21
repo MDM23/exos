@@ -88,6 +88,22 @@ the morph inserts only the panel.
 
 Follows from: navigation morphs the body keyed by id instead of replacing it.
 
+## A filtered list stays filtered wherever the reader comes back from
+
+A reader filters the members, opens one, creates another, and every way back
+lands on the list as they left it: the nav bar, a crumb, a form's cancel, and
+the handler's own redirect after saving. The list says so once, and no link to
+it and no handler has to remember.
+
+```rust
+#[exos::get("/members", sticky_query)]
+async fn members(Query(query): Query<Search>) -> Page { /* ... */ }
+```
+
+Follows from: the tab keeps the query by the list's path rather than by a
+link, so anything that arrives at that path, a route's own `link()` or an
+action's navigation, finds it.
+
 ## Branching on browser state is a compile error at the exact spot
 
 `gone.get()` is `Js<bool>`, not `bool`, so an `if` over it does not compile. A
