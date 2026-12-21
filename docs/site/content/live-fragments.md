@@ -49,6 +49,12 @@ guess, and naming a connection is what replaces the set of topics it watches.
 A reconnect is a new connection with a new id, which is why the client
 re-reports its topics every time the stream comes back.
 
+A page is served a moment before the tab subscribes to it, so a publish can
+land in between and reach nobody. The wrapper therefore carries `data-served`,
+when its render began, and the tab reports that too. Where a fragment it starts
+watching was published after its copy was served, the stream tells the tab to
+fetch the page back, the same repair a reconnect gets.
+
 ## When the render has to wait
 
 A fragment whose data lives in a database is an `async fn`. Naming it is still
@@ -114,7 +120,7 @@ it is rendered once and sent to every language.
 The rendered wrapper carries a token only the server can produce:
 
 ```html
-<exos-live style="display:contents" data-topic="live-presence-cab0087c" data-token="e80842d24f1b7a95c3e0d6118f27ba43">
+<exos-live style="display:contents" data-topic="live-presence-cab0087c" data-token="e80842d24f1b7a95c3e0d6118f27ba43" data-served="1787130000000">
 ```
 
 Since the server only renders fragments it decided you may see, being able to

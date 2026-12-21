@@ -64,6 +64,7 @@ use crate::{
     effect::Step,
     hex,
     identity::{self, Audience},
+    instant::Instant,
     live::{
         Topic,
         bus::{self, Frame, Kind},
@@ -85,6 +86,11 @@ const SUBSCRIBE: &str = "/_exos/subscribe";
 /// is, not a change to apply to the document, and a name that could collide
 /// with a step would make the two indistinguishable to the client's dispatch.
 const HELLO: &str = "connection";
+
+/// The event that tells a tab to fetch its page back, outside the [`Step`]
+/// vocabulary for the reason [`HELLO`] is: it says what the tab missed, not
+/// what the document becomes. See [`claim`].
+const REPAIR: &str = "repair";
 
 /// How far a slow tab may lag before its stream is ended.
 ///
@@ -170,6 +176,50 @@ type Connections = Mutex<HashMap<String, Connection>>;
 fn connections() -> &'static Connections {
     static CONNECTIONS: OnceLock<Connections> = OnceLock::new();
     CONNECTIONS.get_or_init(Connections::default)
+}
+
+/// How many milliseconds a publish is remembered for [`claim`] to ask about.
+///
+/// The gap it covers is a page on its way to a tab and the tab's first
+/// subscription, which is a second on a slow phone. A tab taking longer than
+/// this misses what was published meanwhile, as every tab did before.
+const REMEMBERED: i64 = 300_000;
+
+/// When each topic was last published on this node, whether here or across
+/// the bus, in milliseconds since the epoch, for the last [`REMEMBERED`] and
+/// up to as long again.
+///
+/// Only ever locked inside the registry lock, in [`dispatch`] and in
+/// [`claim`], so a publish and a subscription are ordered: either the
+/// publish reaches the connection or the subscription sees it was missed.
+#[derive(Default)]
+struct Published {
+    at: HashMap<String, i64>,
+    pruned: i64,
+}
+
+impl Published {
+    fn record(&mut self, topic: &str) {
+        let now = Instant::now().millis();
+
+        if self.pruned < now - REMEMBERED {
+            self.at.retain(|_, &mut at| at >= now - REMEMBERED);
+            self.pruned = now;
+        }
+
+        self.at.insert(topic.to_owned(), now);
+    }
+
+    /// Whether `topic` was published since a copy of it was served at
+    /// `served`.
+    fn since(&self, topic: &str, served: i64) -> bool {
+        self.at.get(topic).is_some_and(|&at| at >= served)
+    }
+}
+
+fn published() -> &'static Mutex<Published> {
+    static PUBLISHED: OnceLock<Mutex<Published>> = OnceLock::new();
+    PUBLISHED.get_or_init(Mutex::default)
 }
 
 fn changes() -> &'static watch::Sender<()> {
@@ -507,16 +557,52 @@ async fn in_every_language(
 /// socket. The names arrive proved, since the node that had the cookie checked
 /// them, and a frame naming a connection this node does not hold reaches
 /// nothing, which is every node but one.
-pub(crate) fn resubscribe(key: &str, topics: &[String]) {
+pub(crate) fn resubscribe(key: &str, topics: &[String], served: &HashMap<String, i64>) {
     let mut registry = connections()
         .lock()
         .expect("the registry lock is never held across a panic");
 
     for connection in registry.values_mut() {
         if connection.key == key {
-            connection.topics = topics.iter().cloned().collect();
+            claim(connection, topics.iter().cloned().collect(), served);
         }
     }
+}
+
+/// Replaces what `connection` watches with `topics`, and tells its tab to
+/// fetch the page back where a topic it starts watching was published after
+/// the tab's copy of it was `served`.
+///
+/// For example, a page shows an address change waiting for its links, and
+/// somebody clicks one on their phone before the tab has subscribed. The
+/// publish went to nobody, and without this the tab says "waiting" until
+/// the next publish of it, which may be never.
+///
+/// Only a topic it starts watching: one it already watched was sent every
+/// publish. Called under the registry lock, which is what orders this
+/// against [`dispatch`].
+fn claim(connection: &mut Connection, topics: HashSet<String>, served: &HashMap<String, i64>) {
+    let published = published()
+        .lock()
+        .expect("the publish record is never held across a panic");
+
+    let missed = topics.difference(&connection.topics).find(|topic| {
+        served
+            .get(*topic)
+            .is_some_and(|&served| published.since(topic, served))
+    });
+
+    // The topic rides along because a browser drops an event without data,
+    // and it says in the network panel which fragment the repair is for.
+    if let Some(topic) = missed {
+        drop(
+            connection
+                .sender
+                .send(Event::default().event(REPAIR).data(topic)),
+        );
+    }
+
+    connection.topics = topics;
 }
 
 /// Pushes one delivery at every connection watching `key`.
@@ -535,6 +621,13 @@ pub(crate) fn dispatch(kind: Kind, key: &str, steps: &[(String, String)]) {
     let registry = connections()
         .lock()
         .expect("the registry lock is never held across a panic");
+
+    if kind == Kind::Topic {
+        published()
+            .lock()
+            .expect("the publish record is never held across a panic")
+            .record(key);
+    }
 
     for connection in registry.values() {
         let watching = match kind {
@@ -877,6 +970,11 @@ struct Subscription {
     /// Topic and token pairs. The token is what proves the server rendered
     /// this fragment for this client rather than the client guessing an id.
     topics: Vec<(String, String)>,
+    /// When the tab's copy of each topic was served, in milliseconds since
+    /// the epoch; see [`claim`]. Absent from a runtime older than this field,
+    /// which then repairs nothing, as it never did.
+    #[serde(default)]
+    served: HashMap<String, i64>,
 }
 
 /// Says what a browser is displaying, wherever the request landed.
@@ -927,7 +1025,7 @@ async fn subscribe(Json(request): Json<Subscription>) -> StatusCode {
             return StatusCode::GONE;
         }
 
-        connection.topics = proved.into_iter().collect();
+        claim(connection, proved.into_iter().collect(), &request.served);
 
         return StatusCode::NO_CONTENT;
     }
@@ -944,7 +1042,13 @@ async fn subscribe(Json(request): Json<Subscription>) -> StatusCode {
 
     // Addressed as held by this browser, so a forward from somebody else's
     // cookie names no connection anywhere.
-    bus::cross(|| Frame::subscription(addressed(&request.connection, asking.as_deref()), proved));
+    bus::cross(|| {
+        Frame::subscription(
+            addressed(&request.connection, asking.as_deref()),
+            proved,
+            request.served,
+        )
+    });
 
     StatusCode::NO_CONTENT
 }
@@ -1795,7 +1899,11 @@ mod tests {
         let topic = Topic::new("presence", &(22_u32,));
         let watching = vec![topic.as_str().to_owned()];
 
-        crate::live::bus::deliver(Frame::subscription(addressed(&id, None), watching));
+        crate::live::bus::deliver(Frame::subscription(
+            addressed(&id, None),
+            watching,
+            HashMap::new(),
+        ));
 
         publish(crate::live::Fragment::new(topic.clone(), Markup::default)).await;
 
@@ -1804,10 +1912,53 @@ mod tests {
 
         // Replaced wholesale rather than added to, which is the rule the
         // endpoint follows and therefore the rule a forward has to keep.
-        crate::live::bus::deliver(Frame::subscription(addressed(&id, None), Vec::new()));
+        crate::live::bus::deliver(Frame::subscription(
+            addressed(&id, None),
+            Vec::new(),
+            HashMap::new(),
+        ));
 
         publish(crate::live::Fragment::new(topic, Markup::default)).await;
         assert_eq!(received(&mut tab), 0);
+    }
+
+    // ---- a publish before the subscription ----------------------------------
+
+    /// The gap between serving a page and its subscription landing. A
+    /// publish in it reached nobody, so the stream asks the tab to repair,
+    /// and only where its copy was served before that publish.
+    #[tokio::test]
+    async fn a_subscription_whose_copy_missed_a_publish_asks_for_a_repair() {
+        let topic = Topic::new("waiting", &(1_u32,));
+        let watching = vec![topic.as_str().to_owned()];
+        let served = |at: i64| HashMap::from([(topic.as_str().to_owned(), at)]);
+
+        let before = Instant::now().millis() - 1;
+        publish(crate::live::Fragment::new(topic.clone(), Markup::default)).await;
+        let after = Instant::now().millis() + 1;
+
+        let (fresh, mut fresh_tab) = opened(None, HashSet::new());
+        let frame = Frame::subscription(addressed(&fresh, None), watching.clone(), served(after));
+        crate::live::bus::deliver(frame);
+        assert_eq!(
+            received(&mut fresh_tab),
+            0,
+            "a copy served after it is current"
+        );
+
+        let (stale, mut stale_tab) = opened(None, HashSet::new());
+        let frame = Frame::subscription(addressed(&stale, None), watching.clone(), served(before));
+        crate::live::bus::deliver(frame);
+        assert_eq!(received(&mut stale_tab), 1);
+
+        // Claimed again, as a tab does whenever anything else on its page
+        // changes. It was watching all along, so it missed nothing more.
+        crate::live::bus::deliver(Frame::subscription(
+            addressed(&stale, None),
+            watching,
+            served(before),
+        ));
+        assert_eq!(received(&mut stale_tab), 0);
     }
 
     // ---- what a rotation does to a stream -----------------------------------

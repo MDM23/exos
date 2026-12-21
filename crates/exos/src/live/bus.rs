@@ -52,7 +52,10 @@
 //! anybody in.
 
 use core::{future::Future, pin::Pin};
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::{
+    collections::HashMap,
+    sync::{Mutex, OnceLock, PoisonError},
+};
 
 use serde::{Deserialize, Serialize};
 use tokio::{runtime::Handle, sync::oneshot};
@@ -114,7 +117,15 @@ enum Carries {
     /// The names alone. A token proves that this browser was served this
     /// fragment, and the node that has the cookie is the node that can check
     /// it, so nothing is verified twice and no token crosses.
-    Connection { topics: Vec<String> },
+    ///
+    /// With when the tab's copy of each was served, which only the node
+    /// holding the connection can weigh against what it has sent; absent from
+    /// an older node, which then asks for no repair.
+    Connection {
+        topics: Vec<String>,
+        #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+        served: HashMap<String, i64>,
+    },
     /// Nothing at all: every stream this browser opened here is over.
     ///
     /// A rotation is the same decision on every node, so what crosses is the
@@ -165,9 +176,13 @@ impl Frame {
     }
 
     /// What one connection is watching, for the node that holds it.
-    pub(crate) fn subscription(key: impl Into<String>, topics: Vec<String>) -> Self {
+    pub(crate) fn subscription(
+        key: impl Into<String>,
+        topics: Vec<String>,
+        served: HashMap<String, i64>,
+    ) -> Self {
         Self {
-            carries: Carries::Connection { topics },
+            carries: Carries::Connection { topics, served },
             key: key.into(),
             trace: String::new(),
         }
@@ -200,23 +215,6 @@ impl Frame {
     /// The trace this belongs to, or empty.
     pub fn trace(&self) -> &str {
         &self.trace
-    }
-
-    /// The steps, as the wire frames them, where this is a delivery.
-    pub(crate) fn steps(&self) -> &[(String, String)] {
-        match &self.carries {
-            Carries::Topic { steps } | Carries::Audience { steps } => steps,
-            Carries::Connection { .. } | Carries::Session {} => &[],
-        }
-    }
-
-    /// What the connection this names is watching, where this is a
-    /// subscription.
-    pub(crate) fn topics(&self) -> &[String] {
-        match &self.carries {
-            Carries::Connection { topics } => topics,
-            _ => &[],
-        }
     }
 
     /// The bytes to publish.
@@ -353,15 +351,19 @@ pub(crate) fn cross(frame: impl FnOnce() -> Frame) {
     reason = "a delivery is a handover, and a frame an adapter kept would be one it delivered twice"
 )]
 pub fn deliver(frame: Frame) {
-    match frame.kind() {
+    match &frame.carries {
         // Not a delivery: a subscription says what one connection is watching,
         // and the node that holds it is the only one this reaches.
-        Kind::Connection => crate::live::stream::resubscribe(frame.key(), frame.topics()),
+        Carries::Connection { topics, served } => {
+            crate::live::stream::resubscribe(frame.key(), topics, served);
+        }
         // Nor is a revocation. How many streams it ended here is a local fact
         // and answers nobody: the node that rotated the name is not waiting on
         // it, and the browser finds out by its stream ending.
-        Kind::Session => drop(crate::live::stream::revoke(frame.key())),
-        kind => crate::live::stream::dispatch(kind, frame.key(), frame.steps()),
+        Carries::Session {} => drop(crate::live::stream::revoke(frame.key())),
+        Carries::Topic { steps } | Carries::Audience { steps } => {
+            crate::live::stream::dispatch(frame.kind(), frame.key(), steps);
+        }
     }
 }
 
@@ -400,8 +402,12 @@ mod tests {
 
         assert_eq!(
             String::from_utf8(
-                Frame::subscription("connection-4f2e", vec![String::from("presence-1a2b3c4d")])
-                    .to_bytes()
+                Frame::subscription(
+                    "connection-4f2e",
+                    vec![String::from("presence-1a2b3c4d")],
+                    HashMap::new(),
+                )
+                .to_bytes()
             )
             .expect("UTF-8"),
             r#"{"kind":"connection","topics":["presence-1a2b3c4d"],"key":"connection-4f2e","trace":""}"#

@@ -33,8 +33,9 @@ Four rules came out of writing it, and each is pinned by a test.
   its signals start as; a repair is the same page arriving again. Seeding it
   would empty the field somebody is typing into every time their connection
   hiccuped.
-- **The first greeting repairs nothing.** The document arrived a moment ago, so
-  there is no gap behind it.
+- **The first greeting repairs nothing by itself.** The document arrived a
+  moment ago, and whether anything fell into that moment is the server's to
+  say; see the next entry.
 - **A repair that lands after the tab moved on is dropped.** The URL is captured
   before the fetch and checked after it. A navigation fetches the page it lands
   on, so it has already repaired whatever the gap cost, and laying the page the
@@ -46,23 +47,38 @@ Four rules came out of writing it, and each is pinned by a test.
 
 ## A publish before the subscription is lost
 
-A page renders its fragments at one moment and the tab subscribes to them a
-round trip later, once the runtime has loaded, the stream has greeted it and the
-claim has landed. A publish in between reaches nobody, and the first greeting
-repairs nothing on purpose, so a fragment that changed in that window stays
-wrong until its next publish. Every navigation opens the same window. It is the
-failure the reconnect repair closed, arriving by another door.
+**Done**, in [stream.rs](../../crates/exos/src/live/stream.rs) and
+[runtime.js](../../crates/exos/js/runtime.js). A page renders its fragments at
+one moment and the tab subscribes to them a round trip later, once the runtime
+has loaded, the stream has greeted it and the claim has landed. A publish in
+between reached nobody, so a fragment that changed in that window stayed wrong
+until its next publish. Every navigation bringing in a new fragment opened the
+same window. An application's browser test found it under load: a card waiting
+for two links never saw the first one clicked.
 
-The server cannot say the tab missed something without knowing what the tab
-has, so the answer is a design rather than a fix. The shape that looks right is
-live state with a version: a publish stamps its topic, the wrapper carries the
-stamp it was rendered at, a claim says what it holds, and the server answers
-stale where it has published since, which the client repairs the way it repairs
-a reconnect. The same stamp lets a tab drop a patch older than the one it
-already has, which is the order that two nodes publishing one topic cannot
-otherwise promise. What a stamp is across nodes and how long a server remembers
-one are the questions that make this the other entry likely to need a document
-of its own.
+The server now remembers when it last published each topic, and a wrapper
+served with a grant carries `data-served`, when its render began. A claim says
+when each copy was served, and where a topic the connection starts watching was
+published since, the stream sends `repair` and the client fetches the page back
+the way it does after a reconnect.
+
+- **Only a topic the connection starts watching.** One it already watched was
+  sent every publish, so claiming it again on an unrelated change asks nothing.
+- **Stamped before the render.** A publish landing while the render reads
+  counts as after it, which costs at worst a repair nobody needed.
+- **Asked under the registry lock.** The record is written in `dispatch` and
+  read in `claim`, both inside that lock, so either the publish reaches the
+  connection or the claim sees it was missed.
+- **Remembered for five minutes.** A tab whose claim takes longer misses what
+  was published meanwhile, as every tab did before.
+- **The node holding the connection decides.** A forwarded claim carries the
+  stamps, and every node records every publish it dispatches, the bus's
+  included. A stamp is wall-clock milliseconds, so two nodes whose clocks
+  disagree by more than the gap can still miss one.
+
+What is left of the original idea is a tab dropping a patch older than the one
+it already has, the order two nodes publishing one topic cannot promise. That is
+a version on the patch rather than on the copy, and nothing has needed it yet.
 
 ## A refusal could not be heard
 

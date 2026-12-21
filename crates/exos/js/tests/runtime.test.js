@@ -2558,10 +2558,11 @@ test("the stream carries every step, not only the ones a patch uses", async () =
 
     assert.deepEqual(
         [...stream.handlers.keys()].sort(),
-        // The nine an Effect can be made of, plus the greeting and the failure.
+        // The nine an Effect can be made of, plus the greeting, the failure
+        // and the repair.
         [
             "connection", "error", "focus", "navigate", "page",
-            "patch", "reload", "remove", "scroll", "signals", "title",
+            "patch", "reload", "remove", "repair", "scroll", "signals", "title",
         ],
     );
 
@@ -2714,7 +2715,7 @@ test("a dev build's first connection reloads nothing", async () => {
     assert.deepEqual(window.transport.navigations, []);
 });
 
-test("the first connection repairs nothing, because nothing was missed", async () => {
+test("the first connection repairs nothing on its own", async () => {
     const window = boot(live());
     const [stream] = window.transport.streams;
 
@@ -2724,8 +2725,37 @@ test("the first connection repairs nothing, because nothing was missed", async (
     assert.deepEqual(
         window.transport.requests.map((request) => request.url),
         ["/_exos/subscribe"],
-        "the document arrived a moment ago, so there is no gap behind it",
+        "whether the document missed anything is the server's to say",
     );
+});
+
+// The gap a first connection does have: the page was served, and somebody
+// published one of its fragments before this tab's subscription landed. The
+// server can tell from when each copy was served, so the claim says so.
+test("a claim says when each fragment's copy was served", async () => {
+    const window = boot(
+        `<exos-live data-topic="presence-1" data-token="t" data-served="1787130000000"></exos-live>`,
+    );
+    const [stream] = window.transport.streams;
+
+    stream.emit("connection", "first");
+    await settled();
+
+    assert.deepEqual(window.transport.requests[0].body.served, { "presence-1": 1787130000000 });
+});
+
+test("a repair from the server fetches the page back", async () => {
+    const window = boot(`<main>${live()}<p id="count">1</p></main>`);
+    const [stream] = window.transport.streams;
+
+    stream.emit("connection", "first");
+    await settled();
+
+    window.transport.responses.body = served(`<main>${live()}<p id="count">2</p></main>`);
+    stream.emit("repair", "presence-1");
+    await settled();
+
+    assert.equal(window.document.getElementById("count").textContent, "2");
 });
 
 // The detail that separates a repair from a navigation. A navigation is a

@@ -2608,7 +2608,9 @@
 
             // A second name means this tab was dropped and the server forgot
             // it, so something may have been published into the gap. The first
-            // name has no gap behind it: the document arrived a moment ago.
+            // name has a gap of its own, between the document being served and
+            // this subscription landing, but only the server knows whether
+            // anything fell into it, and it says so with a `repair`.
             //
             // In a dev build the gap is a rebuild, and repairing one is the
             // wrong shape twice over: it morphs the body, where a rebuild
@@ -2618,6 +2620,12 @@
 
             greeted = true;
         });
+
+        // The server saw this tab start watching a fragment that was
+        // published after the tab's copy of it was served, so that publish
+        // reached nobody. A rebuild is not what happened, so a dev build
+        // repairs too.
+        source.addEventListener("repair", () => caughtUp(repair));
     }
 
     // Runs what a reconnect owes the page, once no request is in flight.
@@ -2734,11 +2742,21 @@
         subscribed = encoded;
         claiming = true;
 
+        // When each copy was served, which is how the server tells a publish
+        // this tab missed from one it got. Left out of the comparison above:
+        // a fragment it already watches was sent every publish, whatever copy
+        // a navigation brought in.
+        const served = Object.fromEntries(
+            live
+                .filter((el) => el.dataset.served)
+                .map((el) => [el.dataset.topic, Number(el.dataset.served)]),
+        );
+
         try {
             const response = await fetch(`${BASE}/_exos/subscribe`, {
                 method: "POST",
                 headers: { "X-Exos": "true", "Content-Type": "application/json" },
-                body: JSON.stringify({ connection, topics }),
+                body: JSON.stringify({ connection, topics, served }),
             });
 
             // The server forgot us, so the stream is stale: drop it and let

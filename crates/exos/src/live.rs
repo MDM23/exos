@@ -52,7 +52,7 @@ use core::{
     hash::{Hash, Hasher as _},
 };
 
-use crate::{Markup, Render, fnv::Fnv1a, keys, render::escape_into, session::Id};
+use crate::{Instant, Markup, Render, fnv::Fnv1a, keys, render::escape_into, session::Id};
 
 pub mod bus;
 mod stream;
@@ -311,20 +311,51 @@ impl<R: Fn() -> Markup> Fragment<R> {
     pub fn to_markup(&self) -> Markup {
         let tag = crate::locale::current().map(|language| language.tag());
         let topic = self.topic.in_language(tag);
+        let grant = Grant::of(&topic);
 
-        wrap(&topic, topic.token().as_deref(), &self.markup())
+        wrap(&topic, grant.as_ref(), &self.markup())
+    }
+}
+
+/// What a fragment served to one browser carries besides its content: the
+/// token that lets the browser watch it, and when its render began.
+///
+/// The second is for the gap between serving a page and the tab subscribing
+/// to it, which is a round trip at least and seconds on a slow phone. A
+/// publish in that gap reaches nobody, so the subscription names when its
+/// copy was served and the stream answers a copy something was published
+/// after with a repair; see `claim` in the stream module.
+pub(crate) struct Grant {
+    served: Instant,
+    token: String,
+}
+
+impl Grant {
+    /// The grant of `topic` to the browser being served, where there is one;
+    /// see [`Topic::token`].
+    ///
+    /// Taken before the render rather than after it, so a publish landing
+    /// while the render reads counts as after it. The worst that does is a
+    /// repair nobody needed.
+    fn of(topic: &Topic) -> Option<Self> {
+        Some(Self {
+            served: Instant::now(),
+            token: topic.token()?,
+        })
     }
 }
 
 /// Puts `markup` in the wrapper that subscribes to `topic`.
-pub(crate) fn wrap(topic: &Topic, token: Option<&str>, markup: &Markup) -> Markup {
+pub(crate) fn wrap(topic: &Topic, grant: Option<&Grant>, markup: &Markup) -> Markup {
     let mut out = String::from("<exos-live style=\"display:contents\" data-topic=\"");
     escape_into(topic.as_str(), &mut out);
     out.push('"');
 
-    if let Some(token) = token {
+    if let Some(grant) = grant {
         out.push_str(" data-token=\"");
-        escape_into(token, &mut out);
+        escape_into(&grant.token, &mut out);
+        out.push_str("\" data-served=\"");
+        out.push_str(&grant.served.millis().to_string());
         out.push('"');
     }
 
@@ -423,10 +454,10 @@ impl IntoFuture for Fragment<Awaiting> {
         // request's language for it.
         let tag = crate::locale::current().map(|language| language.tag());
         let topic = self.topic.in_language(tag);
-        let token = topic.token();
+        let grant = Grant::of(&topic);
         let render = (self.render.0)();
 
-        Box::pin(async move { wrap(&topic, token.as_deref(), &render.await) })
+        Box::pin(async move { wrap(&topic, grant.as_ref(), &render.await) })
     }
 }
 
